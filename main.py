@@ -10,9 +10,10 @@ from urllib.parse import urlencode
 from dotenv import load_dotenv
 from fastapi import FastAPI, Form, Header, HTTPException, Request
 from fastapi.responses import Response
-from twilio.base.exceptions import TwilioException
+import twilio.base.exceptions  # type: ignore[reportMissingImports]
+import twilio.rest  # type: ignore[reportMissingImports]
+import twilio.twiml.voice_response  # type: ignore[reportMissingImports]
 from twilio.rest import Client
-from twilio.twiml.voice_response import Gather, VoiceResponse
 
 from api import get_train_schedule, get_train_status
 
@@ -81,7 +82,7 @@ def has_word(text, *words):
 
 
 def speech_gather(action, prompt, input_type="speech dtmf", **options):
-    gather = Gather(
+    gather = twilio.twiml.voice_response.Gather(
         input=input_type,
         action=action,
         method="POST",
@@ -102,7 +103,7 @@ def listen(response, gather):
 
 
 def ask(action, prompt, **options):
-    return listen(VoiceResponse(), speech_gather(action, prompt, **options))
+    return listen(twilio.twiml.voice_response.VoiceResponse(), speech_gather(action, prompt, **options))
 
 
 def anything_else(response):
@@ -119,8 +120,8 @@ async def root():
 
 @app.api_route("/voice", methods=["GET", "POST"])
 async def voice():
-    response = VoiceResponse()
-    gather = Gather(num_digits=1, action="/language", method="POST")
+    response = twilio.twiml.voice_response.VoiceResponse()
+    gather = twilio.twiml.voice_response.Gather(num_digits=1, action="/language", method="POST")
     gather.say(
         "Welcome to IRCTC Enquiry System. "
         "Press 1 for English. "
@@ -142,7 +143,7 @@ async def process(simulated_text: str = Form("")):
     else:
         result = "Sorry, I did not understand your request."
 
-    response = VoiceResponse()
+    response = twilio.twiml.voice_response.VoiceResponse()
     response.say(result)
     response.hangup()
     return twiml(response)
@@ -158,8 +159,21 @@ def trigger_call(x_trigger_token: str = Header("")):
     to_number = os.getenv("TWILIO_TO_NUMBER")
     public_url = os.getenv("PUBLIC_URL", "").rstrip("/")
 
-    if not all([token, account_sid, auth_token, from_number, to_number, public_url]):
-        raise HTTPException(503, "Outbound calling is not configured. See .env.example.")
+    settings = {
+        "TRIGGER_TOKEN": token,
+        "TWILIO_ACCOUNT_SID": account_sid,
+        "TWILIO_AUTH_TOKEN": auth_token,
+        "TWILIO_NUMBER": from_number,
+        "TWILIO_TO_NUMBER": to_number,
+        "PUBLIC_URL": public_url,
+    }
+    missing = [name for name, value in settings.items() if not value]
+    if missing:
+        raise HTTPException(
+            503,
+            "Outbound calling is not configured. Missing: " + ", ".join(missing)
+            + ". See .env.example.",
+        )
     if not secrets.compare_digest(x_trigger_token.encode(), token.encode()):
         raise HTTPException(401, "Invalid trigger token.")
 
@@ -167,7 +181,7 @@ def trigger_call(x_trigger_token: str = Header("")):
         call = Client(account_sid, auth_token).calls.create(
             to=to_number, from_=from_number, url=f"{public_url}/voice"
         )
-    except TwilioException as error:
+    except twilio.base.exceptions.TwilioException as error:
         print(f"Twilio call failed: {error}")
         raise HTTPException(502, "Twilio rejected the call. Check the server log.")
 
@@ -178,7 +192,7 @@ def trigger_call(x_trigger_token: str = Header("")):
 @app.api_route("/language", methods=["GET", "POST"])
 async def language(request: Request):
     digit = (await read_input(request)).get("Digits")
-    response = VoiceResponse()
+    response = twilio.twiml.voice_response.VoiceResponse()
 
     if digit == "1":
         return listen(response, speech_gather(
@@ -202,7 +216,7 @@ async def process_intent(request: Request):
     values = await read_input(request)
     text = (values.get("SpeechResult") or "").lower()
     digits = values.get("Digits")
-    response = VoiceResponse()
+    response = twilio.twiml.voice_response.VoiceResponse()
 
     menu = {"1": "/ask-pnr", "2": "/ask-train", "3": "/ask-schedule",
             "4": "/ask-origin", "5": "/ask-cancel-pnr", "9": "/voice"}
@@ -258,7 +272,7 @@ async def ask_pnr(request: Request):
     if len(pnr) != 10:
         return ask("/ask-pnr", "Invalid PNR number. Please say or enter all ten digits.", num_digits=10)
 
-    response = VoiceResponse()
+    response = twilio.twiml.voice_response.VoiceResponse()
     data = find_pnr(pnr)
     if data:
         response.say(f"PNR number {' '.join(pnr)}. Your ticket is {data['status']}.")
@@ -279,7 +293,7 @@ async def train_status(request: Request):
     if len(train_number) != 5:
         return ask("/train-status", "Please say or enter a valid five digit train number.", num_digits=5)
 
-    response = VoiceResponse()
+    response = twilio.twiml.voice_response.VoiceResponse()
     data = get_train_status(train_number)
     if data:
         response.say(
@@ -303,7 +317,7 @@ async def train_schedule(request: Request):
     if len(train_number) != 5:
         return ask("/train-schedule", "Please say or enter a valid five digit train number.", num_digits=5)
 
-    response = VoiceResponse()
+    response = twilio.twiml.voice_response.VoiceResponse()
     data = get_train_schedule(train_number)
     if data:
         response.say(
@@ -336,7 +350,7 @@ async def booking_step(request, field, path, retry_prompt):
 
     # Every earlier answer must be present before this one is accepted.
     if any(key not in details for key in BOOKING_FIELDS[:BOOKING_FIELDS.index(field)]):
-        response = VoiceResponse()
+        response = twilio.twiml.voice_response.VoiceResponse()
         response.say("Sorry, I lost your booking details. Let us start again.")
         response.redirect("/ask-origin")
         return None, twiml(response)
@@ -407,7 +421,7 @@ async def confirm_booking(request: Request):
     said_yes = has_word(text, "yes", "yeah", "yup", "confirm", "correct")
     confirmed = digits == "1" or (said_yes and not said_no)
 
-    response = VoiceResponse()
+    response = twilio.twiml.voice_response.VoiceResponse()
     if confirmed and complete:
         pnr = str(random.randint(1000000000, 9999999999))
         bookings[pnr] = {**details, "status": "Booked"}  # kept in memory only
@@ -436,7 +450,7 @@ async def cancel_ticket(request: Request):
                    "Invalid PNR number. Please say or enter all ten digits.", num_digits=10)
     data = find_pnr(pnr)
 
-    response = VoiceResponse()
+    response = twilio.twiml.voice_response.VoiceResponse()
     if data:
         bookings[pnr] = {**data, "status": "Cancelled"}
         try:

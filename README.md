@@ -34,7 +34,7 @@ Webhook, `https://YOUR-APP-URL/voice`, HTTP POST.
 
 ## Outbound call (optional)
 
-Set the variables in `.env.example`, then:
+Copy `.env.example` to `.env` and set the variables in `.env`, then:
 
 ```bash
 curl -H "X-Trigger-Token: YOUR_TRIGGER_TOKEN" https://YOUR-APP-URL/trigger-call

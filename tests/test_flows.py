@@ -51,7 +51,9 @@ def test_cancel_reprompts_on_short_number():
 def test_trigger_call_needs_configuration(monkeypatch):
     for name in SETTINGS:
         monkeypatch.delenv(name, raising=False)
-    assert client.get("/trigger-call").status_code == 503
+    response = client.get("/trigger-call")
+    assert response.status_code == 503
+    assert "TWILIO_ACCOUNT_SID" in response.json()["detail"]
 
 
 def test_trigger_call_uses_named_settings(monkeypatch):
